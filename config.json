@@ -1,0 +1,16 @@
+{
+  "playlist": "--AutoQue",
+  "pads": {
+    "A": "first beat",
+    "B": "loop in",
+    "C": "buildup",
+    "D": "drop",
+    "E": "breakdown",
+    "F": "second drop",
+    "G": "outro",
+    "H": "loop out"
+  },
+  "loop_bars": 4,
+  "memory_cues": true,
+  "memory_cue_bars_before": 16
+}

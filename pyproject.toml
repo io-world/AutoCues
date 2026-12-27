@@ -1,0 +1,15 @@
+[project]
+name = "autocues"
+version = "0.1.0"
+description = "Review and write djcues cue points for a rekordbox playlist"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "djcues==0.1.0",
+    # djcues 0.1.0 imports pyrekordbox.db6, which 0.5.0 removed
+    "pyrekordbox==0.4.4",
+    "psutil>=7.2.2",
+    "sqlcipher3-wheels>=0.5.7",
+]
+
+[tool.uv]
+package = false
