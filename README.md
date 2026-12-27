@@ -5,6 +5,11 @@ Set hot cues and memory cues for a whole rekordbox playlist from one screen.
 AutoCues suggests eight cues per song, lets you hear and move them, and saves
 them to your rekordbox library. It backs up the library first, every time.
 
+**This project is based on [djcues](https://github.com/mcroydon/djcues) by Matt
+Croydon.** djcues supplies the eight-cue system, picks the first spot for each cue
+from rekordbox's phrases, and writes the cues to the library. AutoCues adds the
+editor, the backups and the safety checks around it.
+
 ![AutoCues with a song open: waveforms on top, eight colored pads below](docs/screenshot.png)
 
 ## What you need
@@ -50,6 +55,7 @@ database. Clear out old ones when you no longer need them.
 
 ## Credits
 
-AutoCues is built on [djcues](https://github.com/mcroydon/djcues) by Matt Croydon
-(BSD-3-Clause) and [pyrekordbox](https://github.com/dylanljones/pyrekordbox) by
-Dylan Jones. It isn't connected with AlphaTheta or rekordbox.
+- [djcues](https://github.com/mcroydon/djcues) by Matt Croydon (BSD-3-Clause), which this project is based on
+- [pyrekordbox](https://github.com/dylanljones/pyrekordbox) by Dylan Jones, which reads and writes the rekordbox library
+
+AutoCues isn't connected with AlphaTheta or rekordbox.
