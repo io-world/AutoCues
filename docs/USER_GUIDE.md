@@ -36,18 +36,46 @@ don't open them. Songs with cues you made in rekordbox start as **Left out**.
 |---|---|
 | Play from a cue | Click its pad, or press **1** to **8** |
 | Play or pause | **Space** |
-| Jump somewhere | Click either waveform |
+| Jump somewhere | Click either waveform. It goes to the nearest bar. |
 | Move a cue | Drag its flag. It snaps to bars, or to beats with **Shift**. |
 | Nudge the chosen cue | **←** and **→** move it a bar, or a beat with **Shift** |
 | Fill an empty pad | Click the pad, then **Place at playhead** |
-| Go back to where you started | **Undo changes** |
+| Change a cue's color | Pick its pad, then **Color** |
+| Go back to the cues the song had before you changed it | **Undo changes** |
+| Start over from AutoCues' suggestions | **Reset cues** |
+| See every shortcut | **Shortcuts**, or press **?** |
 | Open the next song | **N** or **Next song** |
+
+## Quantize
+
+**Quantize** is on every time AutoCues starts. Press **Q** or its switch
+above the waveform to change it. It stays that way from song to song until you quit.
+
+| | On | Off |
+|---|---|---|
+| Clicking a waveform | Nearest bar, or beat with **Shift** | Exactly where you click |
+| Placing a cue at the playhead | Nearest bar | Exactly at the playhead |
+| Dragging a cue | Nearest bar, or beat with **Shift** | Exactly where you drop it |
+| Nudging a cue | A bar or a beat, landing on the beat | A bar or beat from where it is |
+
+## Colors
+
+Each cue type has a usual color, like red for the drop. **Color** changes it for
+the cue you picked, on that song only. The color stays with the cue when you move
+it, and goes into rekordbox when you save.
+
+The choices are rekordbox's own 16 hot cue colors. They look a little lighter in
+AutoCues, so the text on the pads stays readable. Memory cues keep their usual
+colors.
 
 ## Zooming
 
-- Scroll over the close-up, press **+** or **−**, or use the buttons in its corner.
+- Scroll over the close-up, press **+** or **−**, or use the zoom buttons above it.
 - Hold **Shift** and scroll to move sideways.
 - The box on the whole-song waveform shows the part you're looking at.
+- Red marks above and below the close-up show where each bar starts. White marks
+  show the other beats. They come from rekordbox's beat grid, so if the red marks
+  are on the wrong beat, fix the grid in rekordbox.
 
 ## Spread out cues
 
@@ -108,6 +136,8 @@ Anything you changed in rekordbox after that backup will be gone.
 | rekordbox won't open | Quit AutoCues, or close its tab and its black window |
 | "There is no playlist named…" | Pick the playlist from the menu at the top |
 | A song says **No cues** | Analyze it in rekordbox with Phrase turned on, or place cues yourself |
+| "1 song couldn't be opened" | The rest of the playlist still works. Analyze that song again in rekordbox, then reopen AutoCues. |
+| "Something went wrong" | Look at the end of `autocues.log` in the AutoCues folder |
 | "The music file isn't where rekordbox expects it" | Relocate the file in rekordbox. You can still move cues. |
 | "This browser can't play this file type" | You can still move cues by eye |
 | Cues drift away from the beat | The song probably changes tempo. See [known limits](HOW_IT_WORKS.md#known-limits). |

@@ -56,6 +56,10 @@ Every call needs the token that the server puts in the page.
 | `POST /api/closed`, `POST /api/quit` | Lets rekordbox open again. `quit` also stops the server. |
 | `GET /api/waveform/<id>`, `GET /api/audio/<id>` | Data for one song in the open playlist |
 
+Errors go to `autocues.log`, along with playlists opened, backups and saves. It
+starts over at 1 MB and keeps one older file. A song that can't be read is left
+out of the list, so it can't stop the rest of the playlist from opening.
+
 Library work runs on a single worker, so two actions can't overlap.
 
 ### Backups

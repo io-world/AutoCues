@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getWaveform } from './api.js'
 import {
-  CUES, PADS, barMs, barNumber, beatMs, clock, cuedByUs, padLayout, sameCues, snap, startingCues,
+  COLORS, CUES, PADS, barMs, barNumber, beatMs, clock, colorOf, cuedByUs, padLayout, sameCues, snap, suggestedCues,
 } from './cues.js'
 import { useDeck } from './useDeck.js'
 import Waveform from './Waveform.jsx'
@@ -10,7 +10,7 @@ const CLOSEST = 2 // bars
 const ZOOM_STEP = 1.5
 
 export default function Editor({
-  track, cues, status, settings, waste, zoom, onZoom, onCues, onUndo, onSpread, onNext,
+  track, cues, colors, changed, status, settings, waste, zoom, onZoom, quantize, onQuantize, onCues, onColors, onUndo, onReset, onShortcuts, onSpread, onNext,
 }) {
   const deck = useDeck(track.id)
   const [points, setPoints] = useState(null)
@@ -32,11 +32,12 @@ export default function Editor({
   const setZoom = (next) => onZoom(Math.min(widest, Math.max(CLOSEST, next)))
 
   const move = (letter, ms) => onCues({ ...cues, [letter]: ms })
+  const quantized = (ms, unit) => (quantize ? snap(track, ms, unit) : Math.max(0, Math.min(ms, track.duration_ms)))
   const moveInView = (letter, ms) => {
     move(letter, ms)
     setView(ms)
   }
-  const nudge = (step) => selected in cues && moveInView(selected, snap(track, cues[selected] + step, beat))
+  const nudge = (step) => selected in cues && moveInView(selected, quantized(cues[selected] + step, beat))
   const remove = (letter) => {
     const { [letter]: _, ...rest } = cues
     onCues(rest)
@@ -57,6 +58,8 @@ export default function Editor({
       if (event.key === ' ' && !event.target.closest('button')) deck.toggle()
       else if (/^[1-8]$/.test(event.key)) hit(layout[PADS[event.key - 1]])
       else if (event.key.toLowerCase() === 'n') onNext?.()
+      else if (event.key.toLowerCase() === 'q') onQuantize(!quantize)
+      else if (event.key === '?') onShortcuts()
       else if (event.key === '+' || event.key === '=') setZoom(bars / ZOOM_STEP)
       else if (event.key === '-') setZoom(bars * ZOOM_STEP)
       else if (event.key === 'ArrowLeft' && selected) nudge(event.shiftKey ? -beat : -bar)
@@ -87,52 +90,64 @@ export default function Editor({
     setZoom(next)
   }
 
-  const wave = { track, points, cues, padOf, selected, position: deck.position, onSelect: setSelected }
+  const wave = { track, points, cues, colors, padOf, selected, quantize, position: deck.position, onSelect: setSelected }
   const cue = selected && CUES[selected]
   const suggestion = selected && track.suggested[selected]
-  const changed = !sameCues(cues, startingCues(track))
+  const canReset = Object.keys(track.suggested).length > 0 
+    && (Object.keys(colors).length > 0 || !sameCues(cues, suggestedCues(track)))
 
   return (
     <main className="editor">
       <header className="track-head">
         <div>
           <h1>{track.title}</h1>
-          <p>{[track.artist, `${track.bpm.toFixed(track.bpm % 1 ? 1 : 0)} BPM`, clock(track.duration_ms).split('.')[0]].filter(Boolean).join(', ')}</p>
+          <div className="meta">
+            <p>{[track.artist, `${track.bpm.toFixed(track.bpm % 1 ? 1 : 0)} BPM`, clock(track.duration_ms).split('.')[0]].filter(Boolean).join(', ')}</p>
+            <Notice track={track} status={status} />
+          </div>
         </div>
-        <button type="button" className="next main" disabled={!onNext} onClick={onNext}>Next song</button>
+        <div className="song-actions">
+          <button type="button" disabled={!changed} onClick={onUndo}
+            title="Put back the cues this song had before you changed it">Undo changes</button>
+          <button type="button" disabled={!canReset} onClick={onReset}
+            title="Replace the cues on this song with AutoCues’ suggestions">Reset cues</button>
+          <button type="button" className="main" disabled={!onNext} onClick={onNext}>Next song</button>
+        </div>
       </header>
 
-      <Notice track={track} status={status} />
       {waste.any && <Waste {...waste} onSpread={onSpread} />}
 
-      <div className="close-up">
-        <Waveform {...wave} start={span[0]} end={span[1]} height={168} grid label="Close-up"
-          onMove={move} onSeek={deck.seek} onWheel={turnWheel} />
+      <div className="toolbar">
+        <button type="button" className="play" onClick={deck.toggle} disabled={deck.state !== 'ready'}>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d={deck.playing ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'} />
+          </svg>
+          {deck.playing ? 'Pause' : 'Play'}
+        </button>
+        <output className="time">{clock(deck.position)}</output>
+        <span className="hint" role="status">
+          {deck.state === 'loading' && 'Loading the music…'}
+          {deck.state === 'failed' && deck.problem}
+        </span>
+        <button type="button" role="switch" className="quantize" aria-checked={quantize} onClick={() => onQuantize(!quantize)}
+          title={quantize ? 'Clicks and cues land on the start of a bar' : 'Clicks and cues land exactly where you put them'}>
+          Quantize <i aria-hidden="true" />
+        </button>
         <div className="zoom" role="group" aria-label="Zoom">
+          <span>Zoom</span>
           <button type="button" aria-label="Zoom out" disabled={bars >= widest} onClick={() => setZoom(bars * ZOOM_STEP)}>−</button>
           <output>{bars < 10 ? bars.toFixed(1).replace('.0', '') : Math.round(bars)} bars</output>
           <button type="button" aria-label="Zoom in" disabled={bars <= CLOSEST} onClick={() => setZoom(bars / ZOOM_STEP)}>+</button>
         </div>
+        <button type="button" className="quiet" onClick={onShortcuts}>Shortcuts</button>
       </div>
+
+      <Waveform {...wave} start={span[0]} end={span[1]} height={232} grid label="Close-up"
+        onMove={move} onSeek={deck.seek} onWheel={turnWheel} />
       <Waveform {...wave} start={0} end={track.duration_ms} height={92} phrases span={span} label="Whole song"
         onMove={moveInView}
         onSelect={(letter) => { setSelected(letter); setView(cues[letter]) }}
         onSeek={(ms) => { deck.seek(ms); setView(ms) }} />
-
-      <div className="transport">
-        <button type="button" className="play" onClick={deck.toggle} disabled={deck.state !== 'ready'}>
-          {deck.playing ? 'Pause' : 'Play'}
-        </button>
-        <output>{clock(deck.position)}</output>
-        <span className="hint" role="status">
-          {deck.state === 'loading' && 'Loading the music…'}
-          {deck.state === 'failed' && deck.problem}
-          {deck.state === 'ready' && 'Space plays. 1 to 8 hit the pads. Arrows move a cue by a bar, or a beat with Shift. Scroll on the close-up to zoom. N opens the next song.'}
-        </span>
-        {changed && (
-          <button type="button" className="quiet" onClick={onUndo}>Undo changes</button>
-        )}
-      </div>
 
       <div className="pads">
         {PADS.map((pad) => {
@@ -142,7 +157,7 @@ export default function Editor({
           const unsure = placed && !cuedByUs(track) && track.suggested[letter]?.sure === false
             && Math.abs(track.suggested[letter].ms - cues[letter]) < 2
           return (
-            <button key={pad} type="button" className={placed ? 'pad lit' : 'pad'} style={{ '--cue': CUES[letter].color }}
+            <button key={pad} type="button" className={placed ? 'pad lit' : 'pad'} style={{ '--cue': colorOf(letter, colors) }}
               aria-pressed={selected === letter} onClick={() => hit(letter)}>
               <b>{pad}</b>
               <span>{CUES[letter].name}</span>
@@ -153,35 +168,78 @@ export default function Editor({
         })}
       </div>
 
-      <div className="tools" aria-live="polite">
-        {!cue && <p>Hit a pad to hear its cue and move it.</p>}
-        {cue && (
+      <div className="cue-tools" style={cue && { '--cue': colorOf(selected, colors) }}>
+        {!cue && <p>Hit a pad to hear its cue. You can move it from here.</p>}
+        {cue && <strong>{padOf[selected]} {cue.name}</strong>}
+        {cue && selected in cues && (
+          <ColorPicker key={selected} letter={selected} colors={colors} onColors={onColors} />
+        )}
+        {cue && selected in cues && (
           <>
-            <strong style={{ '--cue': cue.color }}>{cue.name}</strong>
-            {selected in cues ? (
-              <>
-                <div className="nudge" role="group" aria-label={`Move ${cue.name}`}>
-                  <button type="button" onClick={() => nudge(-bar)}>Bar earlier</button>
-                  <button type="button" onClick={() => nudge(-beat)}>Beat earlier</button>
-                  <button type="button" onClick={() => nudge(beat)}>Beat later</button>
-                  <button type="button" onClick={() => nudge(bar)}>Bar later</button>
-                </div>
-                <button type="button" onClick={() => moveInView(selected, snap(track, deck.position, beat))}>Move to playhead</button>
-                {suggestion && Math.abs(suggestion.ms - cues[selected]) > 2 && (
-                  <button type="button" onClick={() => moveInView(selected, suggestion.ms)}>Use suggestion, {clock(suggestion.ms)}</button>
-                )}
-                <button type="button" className="quiet" onClick={() => remove(selected)}>Remove cue</button>
-              </>
-            ) : (
-              <>
-                <button type="button" onClick={() => moveInView(selected, snap(track, deck.position, beat))}>Place at playhead, {clock(deck.position)}</button>
-                {suggestion && <button type="button" onClick={() => moveInView(selected, suggestion.ms)}>Use suggestion, {clock(suggestion.ms)}</button>}
-              </>
-            )}
+            <div className="nudge" role="group" aria-label={`Move ${cue.name}`}>
+              <button type="button" aria-label="Bar earlier" onClick={() => nudge(-bar)}>← Bar</button>
+              <button type="button" aria-label="Beat earlier" onClick={() => nudge(-beat)}>← Beat</button>
+              <button type="button" aria-label="Beat later" onClick={() => nudge(beat)}>Beat →</button>
+              <button type="button" aria-label="Bar later" onClick={() => nudge(bar)}>Bar →</button>
+            </div>
+            <button type="button" onClick={() => moveInView(selected, quantized(deck.position, bar))}>Move to playhead</button>
           </>
+        )}
+        {cue && !(selected in cues) && (
+          <button type="button" onClick={() => moveInView(selected, quantized(deck.position, bar))}>Place at playhead</button>
+        )}
+        {cue && suggestion && !(Math.abs(suggestion.ms - cues[selected]) <= 2) && (
+          <button type="button" onClick={() => moveInView(selected, suggestion.ms)}>Use suggestion, {clock(suggestion.ms)}</button>
+        )}
+        {cue && selected in cues && (
+          <button type="button" className="quiet remove" onClick={() => remove(selected)}>Remove cue</button>
         )}
       </div>
     </main>
+  )
+}
+
+/** Colors one cue on this song. The other songs keep theirs. */
+function ColorPicker({ letter, colors, onColors }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event) => {
+      if (event.key === 'Escape' || (event.type === 'pointerdown' && !box.current.contains(event.target))) setOpen(false)
+    }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', close)
+    }
+  }, [open])
+
+  const usual = CUES[letter].colorId
+  const current = colors[letter] ?? usual
+  const choose = (id) => {
+    const { [letter]: _, ...rest } = colors
+    onColors(id === usual ? rest : { ...rest, [letter]: id })
+    setOpen(false)
+  }
+  return (
+    <div className="color" ref={box}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <i style={{ background: colorOf(letter, colors) }} /> Color
+      </button>
+      {open && (
+        <div className="palette" role="group" aria-label={`Color for ${CUES[letter].name.toLowerCase()}`}>
+          {COLORS.map(({ id, name, color }) => (
+            <button key={id} type="button" aria-label={name} title={name} aria-pressed={id === current}
+              style={{ background: color }} onClick={() => choose(id)} />
+          ))}
+          <button type="button" className="usual" disabled={!(letter in colors)} onClick={() => choose(usual)}>
+            Use the usual color
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

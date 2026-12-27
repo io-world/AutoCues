@@ -3,16 +3,17 @@
 Started by AutoCues.bat. Only this computer can reach it.
 """
 import json
+import logging
 import mimetypes
 import os
 import secrets
 import sys
 import threading
 import time
-import traceback
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import urlopen
@@ -22,11 +23,15 @@ from lock import RekordboxLock
 from settings import Stop, load_settings, save_settings
 
 APP = Path(__file__).resolve().parent / "frontend" / "dist"
+LOG = Path(__file__).resolve().parent / "autocues.log"
 PORT = 8377
 PAGE_GONE = 90  # seconds without a word from the page (hidden tabs check in once a minute)
 TOKEN = secrets.token_urlsafe(24)  # keeps other websites from calling the API
 TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8",
          ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+
+
+log = logging.getLogger("autocues")
 
 
 class App:
@@ -64,14 +69,18 @@ class App:
         settings = load_settings()
         if self.backup is None:
             self.backup = library.back_up()
-            print(f"Backup saved: Backups/{self.backup['name']}", flush=True)
+            log.info("Backup saved: Backups/%s", self.backup["name"])
         if "playlist" in body:
             settings = save_settings({**settings, "playlist": body["playlist"]})
+        log.info("Opening playlist “%s”", settings["playlist"])
         names, problem = self.playlist.load(settings["playlist"], settings["loop_bars"])
+        skipped = self.playlist.skipped
+        log.info("Opened %d songs, skipped %d", len(self.playlist.tracks), len(skipped))
         return {
             "settings": settings,
             "playlists": names,
             "problem": problem,
+            "skipped": skipped,
             "tracks": list(self.playlist.tracks.values()),
             "backup": self.backup,
         }
@@ -87,8 +96,8 @@ class App:
         self.lock.hold()
         result = library.write(self.playlist, body["tracks"], load_settings())
         self.backup = result["backup"]
-        print(f"Songs saved to rekordbox: {len(result['written'])}. "
-              f"Backup from before: Backups/{self.backup['name']}", flush=True)
+        log.info("Songs saved to rekordbox: %d. Backup from before: Backups/%s",
+                 len(result["written"]), self.backup["name"])
         return result
 
 
@@ -140,8 +149,8 @@ class Handler(BaseHTTPRequestHandler):
         except ConnectionError:
             pass
         except Exception as e:
-            traceback.print_exc()
-            self.send_json(500, {"error": f"Something went wrong: {e}. Details are in the black window."})
+            log.exception("%s failed", url.path)
+            self.send_json(500, {"error": f"Something went wrong: {e}. Details are in autocues.log, in the AutoCues folder."})
 
     def send_app_file(self, path):
         file = (APP / path.lstrip("/")).resolve() if path != "/" else APP / "index.html"
@@ -187,7 +196,18 @@ def already_running(url):
         return False
 
 
+def start_log():
+    """Messages go to the black window and to autocues.log, which starts over at 1 MB."""
+    to_file = RotatingFileHandler(LOG, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    to_file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(logging.StreamHandler(sys.stdout))
+    log.addHandler(to_file)
+    log.setLevel(logging.INFO)
+
+
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # song names the window can't show
     if not (APP / "index.html").is_file():
         sys.exit("The app is missing from frontend/dist.")
     url = f"http://127.0.0.1:{PORT}/"
@@ -200,6 +220,7 @@ def main():
             return
         server = Server(("127.0.0.1", 0), Handler)
         url = f"http://127.0.0.1:{server.server_port}/"
+    start_log()
     print(f"AutoCues is open in your browser: {url}")
     print("Keep this window open while you use it. rekordbox can't start until you quit AutoCues.", flush=True)
     threading.Thread(target=app.release_when_page_is_gone, daemon=True).start()

@@ -8,6 +8,9 @@ masterPlaylists6.xml
 *-session.json
 *-review.html
 
+# What AutoCues did and any errors. Has song names in it.
+autocues.log*
+
 __pycache__/
 .venv/
 node_modules/

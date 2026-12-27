@@ -5,6 +5,7 @@ Which pad a cue goes on comes from config.json and only matters when writing.
 """
 import hashlib
 import logging
+import math
 import shutil
 import tempfile
 from contextlib import closing, contextmanager
@@ -14,18 +15,28 @@ from pathlib import Path
 import djcues.db
 import numpy as np
 import psutil
+from construct import Int32ub
 from djcues.constants import CUE_SYSTEM_BY_PAD, KIND_TO_PAD, PAD_TO_KIND
 from djcues.strategy import CueStrategy
 from djcues.writer import build_cue_rows, write_cues_for_track
 from pyrekordbox import Rekordbox6Database
+from pyrekordbox.anlz import structs
 from sqlcipher3 import dbapi2 as sqlcipher
 
 from arrange import arrange
 from settings import CUES, OFF, PADS, Stop
 
+log = logging.getLogger("autocues")
 logging.getLogger("pyrekordbox").setLevel(logging.ERROR)  # hides "PVDI not supported"
 
+# pyrekordbox rejects a song's whole analysis unless this field has the one value it
+# knows. rekordbox also writes 0x02000002. Nothing here uses the field, so accept any.
+next(field for field in structs.PQT2.subcons if field.name == "u1").subcon = Int32ub
+
 BACKUPS = Path(__file__).resolve().parent / "Backups"
+# rekordbox's 16 hot cue colors, by their number in its color table
+COLORS = {1, 5, 9, 14, 18, 22, 26, 30, 32, 38, 42, 45, 49, 56, 60, 62}
+POINTS_PER_SECOND = 150  # fixed by rekordbox for the detailed color waveform
 ARRANGE_POINTS = 4000  # enough detail for finding sections and loops
 FOLDER, SMART_PLAYLIST = 1, 4
 # Names written to rekordbox where djcues' own differ from the app's
@@ -96,6 +107,17 @@ def open_library():
     """Open the library for a moment. It is never left open between actions."""
     db = Rekordbox6Database()
     djcues.db._db = db  # djcues reads through this shared connection
+    read, last = db.read_anlz_files, {}
+
+    def read_once(content):
+        # Opening a song asks for the same files several times, and reading them is slow
+        if content.ID not in last:
+            files = read(content)
+            last.clear()
+            last[content.ID] = files
+        return last[content.ID]
+
+    db.read_anlz_files = read_once
     try:
         yield db
     except BaseException:
@@ -117,6 +139,7 @@ class Playlist:
         self.outlines = {}  # for arranging cues
         self.waveforms = {}  # full detail, for the page to draw
         self.files = {}
+        self.skipped = []  # songs that couldn't be read
 
     def load(self, name, loop_bars):
         """Load a playlist. Returns the names of all playlists for the picker."""
@@ -124,7 +147,7 @@ class Playlist:
             lists = [p for p in db.get_playlist() if p.Attribute not in (FOLDER, SMART_PLAYLIST)]
             names = sorted({p.Name for p in lists}, key=str.lower)
             matches = [p for p in lists if p.Name == name]
-            tracks, outlines, waveforms, files = {}, {}, {}, {}
+            tracks, outlines, waveforms, files, skipped = {}, {}, {}, {}, []
             problem = None
             if not matches:
                 problem = f"There is no playlist named “{name}” in rekordbox. Choose one above."
@@ -135,18 +158,33 @@ class Playlist:
                     content = song.Content
                     if content is None or content.ID in tracks:
                         continue
-                    points, detail = waveform(db, content)
-                    tracks[content.ID] = describe(db, content, points, loop_bars)
+                    if not content.BPM:
+                        skipped.append({"title": content.Title or "Untitled", "reason": "rekordbox has no BPM for it"})
+                        continue
+                    try:
+                        points, detail = waveform(db, content)
+                        length_ms = len(detail) / 4 / POINTS_PER_SECOND * 1000
+                        tracks[content.ID] = describe(db, content, points, length_ms, loop_bars)
+                    except Exception:  # one odd song shouldn't keep the rest from opening
+                        log.exception("Couldn't read “%s” (%s)", content.Title, content.ID)
+                        skipped.append({"title": content.Title or "Untitled", "reason": "see autocues.log"})
+                        continue
                     outlines[content.ID] = points
                     waveforms[content.ID] = detail
                     files[content.ID] = Path(content.FolderPath or "")
         self.tracks, self.files = tracks, files
-        self.outlines, self.waveforms = outlines, waveforms
+        self.outlines, self.waveforms, self.skipped = outlines, waveforms, skipped
         return names, problem
 
 
-def describe(db, content, points, loop_bars):
+def describe(db, content, points, length_ms, loop_bars):
     track = djcues.db.load_track(content)
+    # rekordbox's own length is in whole seconds, which would put the waveform out of step
+    track.duration_ms = length_ms or track.duration_ms
+    # The analysis can run on past the end of the waveform. djcues divides by zero on those parts.
+    track.phrases = [p for p in track.phrases if p.position_ms < track.duration_ms]
+    for phrase in track.phrases:
+        phrase.duration_ms = min(phrase.duration_ms, track.duration_ms - phrase.position_ms)
     proposal = CueStrategy().propose(track) if track.phrases else None
     suggested = {}
     if proposal:
@@ -163,6 +201,8 @@ def describe(db, content, points, loop_bars):
         "bpm": track.bpm,
         "duration_ms": track.duration_ms,
         "first_beat_ms": track.beat_grid.first_beat_ms,
+        "first_bar_ms": track.beat_grid.first_beat_ms
+        - (first_beat_number(db, content) - 1) * 60_000 / track.bpm,
         "phrases": [
             {"label": p.label, "start_ms": p.position_ms, "end_ms": p.position_ms + p.duration_ms}
             for p in track.phrases
@@ -186,10 +226,10 @@ def existing_cues(db, track_id):
     rows = sorted(db.get_cue(ContentID=track_id), key=lambda c: (c.Kind == 0, c.Kind, c.InMsec))
     hot = [
         {"pad": KIND_TO_PAD.get(c.Kind, "?"), "ms": c.InMsec, "label": c.Comment or "",
-         "letter": LETTER_BY_LABEL.get(c.Comment)}
+         "letter": LETTER_BY_LABEL.get(c.Comment), "color": c.ColorTableIndex}
         for c in rows if c.Kind
     ]
-    state = repr([(c.ID, c.Kind, c.InMsec, c.OutMsec, c.Comment) for c in rows])
+    state = repr([(c.ID, c.Kind, c.InMsec, c.OutMsec, c.Comment, c.ColorTableIndex) for c in rows])
     return {
         "existing": hot,
         "existing_memory": len(rows) - len(hot),
@@ -197,12 +237,31 @@ def existing_cues(db, track_id):
     }
 
 
+def analysis_files(db, content):
+    """rekordbox's analysis files, or none if the song hasn't been analyzed."""
+    if not content.AnalysisDataPath:
+        return {}
+    try:
+        return db.read_anlz_files(content)
+    except OSError:
+        return {}
+
+
+def first_beat_number(db, content):
+    """Which beat of the bar the grid starts on, 1 to 4. Not every song starts on 1."""
+    for path, file in analysis_files(db, content).items():
+        for tag in file.tags if path.suffix == ".DAT" else ():
+            if tag.type == "PQTZ" and len(tag.get()[0]):
+                return int(tag.get()[0][0])
+    return 1
+
+
 def waveform(db, content):
     """The color waveform twice: a short outline, and every point as 4 bytes.
 
     Each point is height (0 to 31), then red, green and blue.
     """
-    for path, file in db.read_anlz_files(content).items():
+    for path, file in analysis_files(db, content).items():
         for tag in file.tags if path.suffix == ".EXT" else ():
             if tag.type == "PWV5":
                 heights, colors = tag.get()
@@ -284,8 +343,14 @@ def plan(playlist, choice, settings):
         raise Stop(f"“{track['title']}” has no cues to write.")
 
     hot_rows, memory_rows = build_cue_rows(hot, memory if settings["memory_cues"] else {})
+    colors = choice.get("colors", {})
+    if not set(colors.values()) <= COLORS:
+        raise Stop(f"A cue on “{track['title']}” has a color rekordbox doesn't use.")
     for row in hot_rows:
-        row["Kind"] = PAD_TO_KIND[pad_of[KIND_TO_PAD[row["Kind"]]]]
+        letter = KIND_TO_PAD[row["Kind"]]
+        row["Kind"] = PAD_TO_KIND[pad_of[letter]]
+        if letter in colors:
+            row["ColorTableIndex"], row["Color"] = colors[letter], -1
         row["Comment"] = HOT_NAMES.get(row["Comment"], row["Comment"])
     for row in memory_rows:
         row["Comment"] = MEMORY_NAMES.get(row["Comment"], row["Comment"])
@@ -312,6 +377,6 @@ def bar_ms(track):
 
 def bars_before(track, ms, bars):
     """The bar line this many bars earlier, but never before the first beat."""
-    first, bar = track["first_beat_ms"], bar_ms(track)
-    whole_bars = int((ms - bars * bar - first) / bar + 0.01)
-    return first + max(0, whole_bars) * bar
+    first, bar = track["first_bar_ms"], bar_ms(track)
+    whole_bars = math.floor((ms - bars * bar - first) / bar + 0.01)
+    return max(track["first_beat_ms"], first + whole_bars * bar)

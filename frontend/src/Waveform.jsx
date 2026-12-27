@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUES, barMs, beatMs, clock, snap } from './cues.js'
+import { CUES, barMs, beatMs, clock, colorOf, snap } from './cues.js'
 
 const FLAG = 22
+// The close-up keeps flags and beat marks clear of the waveform
+const FLAG_LANE = 26
+const MARKS = 16
 
 /** One stretch of the track, from `start` to `end` ms, with draggable cue flags. */
 export default function Waveform({
-  track, points, start, end, height, cues, padOf, selected, position,
-  onSelect, onMove, onSeek, onWheel, span, grid = false, phrases = false, label,
+  track, points, start, end, height, cues, colors, padOf, selected, position,
+  onSelect, onMove, onSeek, onWheel, quantize, span, grid = false, phrases = false, label,
 }) {
   const box = useRef(null)
   const canvas = useRef(null)
@@ -23,6 +26,53 @@ export default function Waveform({
   const msAt = (event) => {
     const area = box.current.getBoundingClientRect()
     return start + ((event.clientX - area.left) / area.width) * (end - start)
+  }
+
+  const top = grid ? FLAG_LANE + MARKS : 0
+  const bottom = height - (grid ? MARKS : 0)
+
+  const drawWave = (c) => {
+    const count = points.length / 4
+    const perMs = count / track.duration_ms
+    const middle = (top + bottom) / 2
+    const room = (bottom - top) / 2 - 3
+    for (let px = 0; px < width; px++) {
+      const from = Math.floor((start + (px / width) * (end - start)) * perMs)
+      const to = Math.max(from + 1, Math.floor((start + ((px + 1) / width) * (end - start)) * perMs))
+      let peak = -1
+      for (let i = Math.max(0, from); i < Math.min(to, count); i++) {
+        if (peak < 0 || points[i * 4] > points[peak * 4]) peak = i
+      }
+      if (peak < 0) continue
+      const [loud, r, g, b] = points.subarray(peak * 4, peak * 4 + 4)
+      const tone = (v) => 62 + (v / 7) * 180
+      c.fillStyle = `rgb(${tone(r)} ${tone(g)} ${tone(b)})`
+      const half = Math.max(0.5, (loud / 31) * room)
+      c.fillRect(px, middle - half, 1, half * 2)
+    }
+  }
+
+  // Red marks where a bar starts and white on other beats, above and below the waveform
+  const drawGrid = (c) => {
+    const beat = beatMs(track)
+    const gap = (beat / (end - start)) * width
+    // Leave out lines that would crowd together
+    const every = [1, 4, 16, 64].find((beats) => beats * gap >= 9) ?? 64
+    const from = track.first_bar_ms
+    const first = Math.ceil((Math.max(start, track.first_beat_ms - 1) - from) / beat / every) * every
+    c.fillStyle = '#26232a'
+    c.fillRect(0, 0, width, top)
+    c.fillRect(0, bottom, width, height - bottom)
+    for (let n = first; from + n * beat <= end; n += every) {
+      const left = Math.round(x(from + n * beat))
+      const bar = n % 4 === 0
+      c.fillStyle = bar ? 'rgb(255 255 255 / 0.4)' : 'rgb(255 255 255 / 0.1)'
+      c.fillRect(left, top, 1, bottom - top)
+      c.fillStyle = bar ? '#ff3b30' : '#d8d2d6'
+      const tick = bar ? MARKS - 3 : 6
+      c.fillRect(left - 1, top - tick - 1, 3, tick)
+      c.fillRect(left - 1, bottom + 1, 3, tick)
+    }
   }
 
   // React's own wheel listener can't stop the page from scrolling too
@@ -46,35 +96,8 @@ export default function Waveform({
     const c = el.getContext('2d')
     c.scale(ratio, ratio)
 
-    if (grid) {
-      // Beats, bars and groups of 4 bars, leaving out lines that would crowd together
-      const beat = beatMs(track)
-      const gap = (beat / (end - start)) * width
-      const every = [1, 4, 16, 64].find((beats) => beats * gap >= 9) ?? 64
-      const first = Math.max(0, Math.ceil((start - track.first_beat_ms) / beat / every) * every)
-      for (let n = first; track.first_beat_ms + n * beat <= end; n += every) {
-        c.fillStyle = n % 16 === 0 ? '#6b646e' : n % 4 === 0 ? '#474149' : '#2a262c'
-        c.fillRect(Math.round(x(track.first_beat_ms + n * beat)), 0, 1, height)
-      }
-    }
-    if (!points?.length) return
-    const count = points.length / 4
-    const perMs = count / track.duration_ms
-    const middle = height / 2
-    for (let px = 0; px < width; px++) {
-      const from = Math.floor((start + (px / width) * (end - start)) * perMs)
-      const to = Math.max(from + 1, Math.floor((start + ((px + 1) / width) * (end - start)) * perMs))
-      let peak = -1
-      for (let i = Math.max(0, from); i < Math.min(to, count); i++) {
-        if (peak < 0 || points[i * 4] > points[peak * 4]) peak = i
-      }
-      if (peak < 0) continue
-      const [loud, r, g, b] = points.subarray(peak * 4, peak * 4 + 4)
-      const tone = (v) => 62 + (v / 7) * 180
-      c.fillStyle = `rgb(${tone(r)} ${tone(g)} ${tone(b)})`
-      const half = Math.max(0.5, (loud / 31) * (middle - 3))
-      c.fillRect(px, middle - half, 1, half * 2)
-    }
+    if (points?.length) drawWave(c)
+    if (grid) drawGrid(c)
   }, [track, points, start, end, width, height, grid]) // eslint-disable-line
 
   // Flags that would overlap move down a row
@@ -92,6 +115,10 @@ export default function Waveform({
     // A steady order in the page, or a flag being dragged past another lets go
     .sort((a, b) => a.letter.localeCompare(b.letter))
 
+  // With quantize on, clicks and drags land on bars, or on beats with Shift
+  const place = (ms, fine) =>
+    quantize ? snap(track, ms, fine ? beatMs(track) : barMs(track)) : Math.max(0, Math.min(ms, track.duration_ms))
+
   const grab = (event, letter) => {
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -105,12 +132,12 @@ export default function Waveform({
     if (!drag.current) return
     if (!drag.current.moved && Math.abs(event.clientX - drag.current.from) < 4) return
     drag.current.moved = true
-    onMove(drag.current.letter, snap(track, msAt(event) - drag.current.grip, event.shiftKey ? beatMs(track) : barMs(track)))
+    onMove(drag.current.letter, place(msAt(event) - drag.current.grip, event.shiftKey))
   }
 
   return (
     <div className="wave" ref={box} style={{ height }} role="group" aria-label={label}
-      onPointerDown={(event) => onSeek(Math.max(0, Math.min(msAt(event), track.duration_ms)))}>
+      onPointerDown={(event) => onSeek(place(msAt(event), event.shiftKey))}>
       <canvas ref={canvas} style={{ height }} aria-hidden="true" />
       {span && <i className="span" style={{ left: x(Math.max(start, span[0])), width: x(Math.min(end, span[1])) - x(Math.max(start, span[0])) }} />}
       {phrases && track.phrases.map((phrase) => (
@@ -122,7 +149,7 @@ export default function Waveform({
       {flags.map(({ letter, ms, left, row }) => (
         <button key={letter} type="button" className="flag" aria-pressed={selected === letter}
           aria-label={`${CUES[letter].name}, pad ${padOf[letter]}, ${clock(ms)}`}
-          style={{ left, '--cue': CUES[letter].color, '--row': row }}
+          style={{ left, '--cue': colorOf(letter, colors), '--row': row }}
           onPointerDown={(event) => grab(event, letter)} onPointerMove={pull}
           onPointerUp={release} onPointerCancel={release}
           onClick={() => onSelect(letter)}>

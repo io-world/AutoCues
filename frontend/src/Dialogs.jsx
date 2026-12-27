@@ -92,3 +92,27 @@ export function ReplaceDialog({ tracks, onSave, onClose }) {
     </Dialog>
   )
 }
+
+const SHORTCUTS = [
+  ['Space', 'Play or pause'],
+  ['1 to 8', 'Play from the cue on pads A to H'],
+  ['← →', 'Move the chosen cue by a bar'],
+  ['Shift and ← →', 'Move it by a beat'],
+  ['Shift and click or drag', 'Land on a beat, not a bar'],
+  ['Q', 'Turn quantize on or off'],
+  ['+ and −', 'Zoom the close-up. Scrolling over it works too.'],
+  ['Shift and scroll', 'Move the close-up sideways'],
+  ['N', 'Next song'],
+  ['?', 'Show this list'],
+]
+
+export function ShortcutsDialog({ onClose }) {
+  return (
+    <Dialog title="Shortcuts" onClose={onClose}>
+      <dl className="shortcuts">
+        {SHORTCUTS.map(([keys, what]) => <div key={keys}><dt>{keys}</dt><dd>{what}</dd></div>)}
+      </dl>
+      <div className="actions"><button type="button" className="main" onClick={onClose}>Close</button></div>
+    </Dialog>
+  )
+}

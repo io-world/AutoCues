@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getStatus, openPlaylist, quit, sayPageClosed, spreadOut, writeCues } from './api.js'
-import { isSaved, losesCues, padLayout, plural, sameCues, startingCues, wasted } from './cues.js'
-import { ReplaceDialog, SettingsDialog } from './Dialogs.jsx'
+import { isSaved, losesCues, padLayout, plural, sameColors, sameCues, startingColors, startingCues, suggestedCues, wasted } from './cues.js'
+import { ReplaceDialog, SettingsDialog, ShortcutsDialog } from './Dialogs.jsx'
 import Editor from './Editor.jsx'
 
 const SAVED = 'autocues-changes'
@@ -30,6 +30,7 @@ export default function App() {
   const [currentId, setCurrentId] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [zoom, setZoom] = useState(24) // bars in the close-up, kept from song to song
+  const [quantize, setQuantize] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const started = useRef(false)
@@ -105,6 +106,7 @@ export default function App() {
 
   const { tracks, settings } = library
   const cuesOf = (track) => edits[track.id]?.cues ?? startingCues(track)
+  const colorsOf = (track) => edits[track.id]?.colors ?? startingColors(track)
   const change = (track, patch) => setEdits((all) => ({
     ...all,
     [track.id]: { version: track.version, ...all[track.id], ...patch },
@@ -114,6 +116,11 @@ export default function App() {
     const before = [...Object.keys(cuesOf(track)), ...(edits[track.id]?.removed ?? [])]
     setMessage('')
     change(track, { cues, out: undefined, removed: before.filter((letter) => !(letter in cues)) })
+  }
+  const reset = (track) => {
+    if (isChanged(track) && !window.confirm('Reset this song to the suggested cues? The changes you made to it will be lost.')) return
+    setMessage('')
+    change(track, { cues: suggestedCues(track), colors: {}, out: undefined, removed: [] })
   }
   const wasteOf = (track) => wasted(track, cuesOf(track), settings, edits[track.id]?.removed)
   const toSpread = tracks.filter((track) => wasteOf(track).any)
@@ -133,7 +140,8 @@ export default function App() {
     }
   }
   const onPads = Object.values(padLayout(settings))
-  const isChanged = (track) => !sameCues(cuesOf(track), startingCues(track))
+  const isChanged = (track) =>
+    !sameCues(cuesOf(track), startingCues(track)) || !sameColors(colorsOf(track), startingColors(track))
   // What's on screen goes into rekordbox, except cues someone made there themselves
   const statusOf = (track) => {
     if (!isChanged(track) && isSaved(track, settings)) return 'Saved'
@@ -170,7 +178,7 @@ export default function App() {
     setError('')
     setMessage('')
     try {
-      const { written, backup } = await writeCues(ready.map((track) => ({ id: track.id, cues: cuesOf(track) })))
+      const { written, backup } = await writeCues(ready.map((track) => ({ id: track.id, cues: cuesOf(track), colors: colorsOf(track) })))
       setLibrary((old) => ({
         ...old, backup, tracks: old.tracks.map((t) => (written[t.id] ? { ...t, ...written[t.id] } : t)),
       }))
@@ -210,6 +218,12 @@ export default function App() {
             <button type="button" onClick={() => spread(toSpread)}>Spread out cues on {toSpread.length === 1 ? 'it' : `all ${toSpread.length}`}</button>
           </div>
         )}
+        {library.skipped.length > 0 && (
+          <div className="spread-all">
+            <p>{plural(library.skipped.length, 'song')} couldn’t be opened</p>
+            <ul className="skipped">{library.skipped.map((song, i) => <li key={i}>{song.title} ({song.reason})</li>)}</ul>
+          </div>
+        )}
         <ul>
           {tracks.map((track) => (
             <Song key={track.id} track={track} status={statusOf(track)} current={track.id === currentId}
@@ -222,8 +236,12 @@ export default function App() {
         ? <div className="stage" inert={saving}>
             <Editor key={current.id} track={current} settings={settings} cues={cuesOf(current)}
               status={statusOf(current)} waste={wasteOf(current)} zoom={zoom} onZoom={setZoom}
+              quantize={quantize} onQuantize={setQuantize}
               onSpread={() => spread([current])} onCues={(cues) => setCues(current, cues)}
-              onUndo={() => change(current, { cues: undefined, out: undefined, removed: [] })}
+              onUndo={() => change(current, { cues: undefined, colors: undefined, out: undefined, removed: [] })}
+              colors={colorsOf(current)} changed={isChanged(current)}
+              onColors={(colors) => { setMessage(''); change(current, { colors, out: undefined }) }}
+              onReset={() => reset(current)} onShortcuts={() => setDialog('shortcuts')}
               onNext={following && (() => setCurrentId(following.id))} />
           </div>
         : <main className="empty"><h1>{library.problem ? 'Choose a playlist' : 'This playlist is empty'}</h1><p>{library.problem ?? 'Add songs to it in rekordbox, or choose another playlist above.'}</p></main>}
@@ -248,6 +266,7 @@ export default function App() {
             if (saved.loop_bars !== settings.loop_bars) load() // loops need new suggestions
           }} />
       )}
+      {dialog === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog === 'replace' && <ReplaceDialog tracks={losing} onSave={save} onClose={() => setDialog(null)} />}
     </div>
   )
