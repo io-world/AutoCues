@@ -19,8 +19,15 @@ const post = (path, body = {}) => json(path, { method: 'POST', body: JSON.string
 
 export const getStatus = () => json('/api/status')
 export const openPlaylist = (playlist) => post('/api/open', playlist ? { playlist } : {})
+/** Every song DJCues cued, whichever playlist it's in. */
+export const openDjcuesSongs = () => post('/api/open', { view: 'djcues' })
 export const saveSettings = (settings) => post('/api/settings', settings)
 export const writeCues = (tracks) => post('/api/write', { tracks })
+/** Names, colors and memory cues for one song as it is on screen. */
+export const getLook = (song) => post('/api/look', song)
+export const planProfile = (playlists) => post('/api/profile/plan', { playlists })
+export const saveProfile = () => post('/api/profile/save')
+export const useProfile = (version) => post('/api/profile/use', { version })
 export const quit = () => post('/api/quit')
 /** Lets rekordbox start again when the page is closed. Works while it unloads. */
 export const sayPageClosed = () => navigator.sendBeacon(`/api/closed?token=${encodeURIComponent(token)}`, '{}')

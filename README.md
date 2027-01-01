@@ -2,7 +2,8 @@
 
 Set hot cues and memory cues for a whole rekordbox playlist from one screen.
 
-AutoCues suggests eight cues per song, lets you hear and move them, and saves
+AutoCues suggests up to eight cues per song, the way you'd place them or the way
+djcues does. It lets you hear and move them, and saves
 them to your rekordbox library. It backs up the library first, every time.
 
 **This project is based on [djcues](https://github.com/mcroydon/djcues) by Matt
@@ -35,7 +36,7 @@ You don't need Node unless you want to change the frontend.
 4. Click **Save to rekordbox** when you're done.
 
 What you see on screen is what gets saved. The [user guide](docs/USER_GUIDE.md)
-covers every button, shortcut and setting, and how to restore a backup.
+covers the two profiles, every button, shortcut and setting, and how to restore a backup.
 
 ## How it keeps your library safe
 
@@ -43,7 +44,7 @@ covers every button, shortcut and setting, and how to restore a backup.
 - It backs up the library when it opens and again before every save, into `Backups`.
 - If a backup fails, nothing else happens.
 - Each save writes every song or none of them.
-- It asks before replacing cues it didn't make.
+- It asks before replacing hot cues it didn't make, and keeps memory cues you added.
 
 Backups are never deleted automatically, and each one is as big as your library
 database. Clear out old ones when you no longer need them.
@@ -52,6 +53,8 @@ database. Clear out old ones when you no longer need them.
 
 - [User guide](docs/USER_GUIDE.md)
 - [How it works](docs/HOW_IT_WORKS.md): how cues are chosen, how the code fits together, known limits
+- [Roadmap](docs/ROADMAP.md): what's next
+- [CLAUDE.md](CLAUDE.md): start here if you're an AI working on the code
 
 ## Credits
 

@@ -19,6 +19,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import urlopen
 
 import library
+import style
+from learning import Learning
 from lock import RekordboxLock
 from settings import Stop, load_settings, save_settings
 
@@ -38,6 +40,8 @@ class App:
     def __init__(self):
         self.playlist = library.Playlist()
         self.backup = None
+        self.learning = Learning()
+        self.names = []  # playlists in the library
         self.lock = RekordboxLock()
         self.last_seen = time.monotonic()
         # One worker, so two library actions can never overlap
@@ -50,7 +54,7 @@ class App:
         """Every open page asks for this about once a second."""
         self.last_seen = time.monotonic()
         held, running = self.lock.hold(), library.rekordbox_processes()
-        return {"locked": held and not running, "running": running}
+        return {"locked": held and not running, "running": running, "progress": self.learning.progress or self.playlist.progress}
 
     def page_closed(self, body):
         # Runs on the worker, so it waits for any writing to finish
@@ -72,17 +76,22 @@ class App:
             log.info("Backup saved: Backups/%s", self.backup["name"])
         if "playlist" in body:
             settings = save_settings({**settings, "playlist": body["playlist"]})
-        log.info("Opening playlist “%s”", settings["playlist"])
-        names, problem = self.playlist.load(settings["playlist"], settings["loop_bars"])
+        all_djcues = body.get("view") == "djcues"
+        log.info("Opening %s", "every song cued by DJCues" if all_djcues else f"playlist “{settings['playlist']}”")
+        names, problem = self.playlist.load(settings["playlist"], settings["loop_bars"], style.active(), all_djcues)
+        self.names = names
         skipped = self.playlist.skipped
         log.info("Opened %d songs, skipped %d", len(self.playlist.tracks), len(skipped))
+        self.record()
         return {
+            "view": "djcues" if all_djcues else None,
             "settings": settings,
             "playlists": names,
             "problem": problem,
             "skipped": skipped,
             "tracks": list(self.playlist.tracks.values()),
             "backup": self.backup,
+            "profile": self.learning.overview(names),
         }
 
     def save_settings(self, body):
@@ -92,12 +101,44 @@ class App:
     def spread_out(self, body):
         return library.spread_out(self.playlist, body["tracks"], load_settings())
 
+    def record(self):
+        """Keep Cue record.csv up to date. It's never worth stopping for."""
+        try:
+            library.write_record()
+        except PermissionError:
+            log.warning("Cue record.csv wasn't updated, because another program has it open")
+        except Exception:
+            log.exception("Cue record.csv wasn't updated")
+
+    def look(self, body):
+        return library.look(self.playlist, body, load_settings())
+
+    def plan_profile(self, body):
+        library.require_rekordbox_closed()
+        log.info("Checking for updates to the Randy profile")
+        return self.learning.plan(body["playlists"], self.playlist)
+
+    def save_profile(self, body):
+        return self._use(self.learning.save())
+
+    def use_profile(self, body):
+        return self._use(self.learning.use(body["version"]))
+
+    def _use(self, profile):
+        log.info("Using version %d of the Randy profile", profile["version"])
+        self.playlist.use_profile(profile)
+        return {
+            "profile": self.learning.overview(self.names),
+            "suggested": {id: track["suggested"] for id, track in self.playlist.tracks.items()},
+        }
+
     def write(self, body):
         self.lock.hold()
         result = library.write(self.playlist, body["tracks"], load_settings())
         self.backup = result["backup"]
         log.info("Songs saved to rekordbox: %d. Backup from before: Backups/%s",
                  len(result["written"]), self.backup["name"])
+        self.record()
         return result
 
 
@@ -132,8 +173,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlsplit(self.path)
-        actions = {"/api/quit": app.page_closed, "/api/closed": app.page_closed, "/api/open": app.open, "/api/settings": app.save_settings, "/api/write": app.write,
-                   "/api/spread": app.spread_out}
+        actions = {
+            "/api/open": app.open, "/api/settings": app.save_settings, "/api/look": app.look,
+            "/api/spread": app.spread_out, "/api/write": app.write,
+            "/api/profile/plan": app.plan_profile, "/api/profile/save": app.save_profile,
+            "/api/profile/use": app.use_profile,
+            "/api/closed": app.page_closed, "/api/quit": app.page_closed,
+        }
         action = actions.get(url.path)
         if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}" or not self.allowed(parse_qs(url.query)):
             return self.send_json(403, {"error": "Reload this page."})

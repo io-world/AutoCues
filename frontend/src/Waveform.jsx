@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUES, barMs, beatMs, clock, colorOf, snap } from './cues.js'
+import { barMs, beatMs, clock, memoryColor, snap } from './cues.js'
 
 const FLAG = 22
 // The close-up keeps flags and beat marks clear of the waveform
@@ -8,8 +8,8 @@ const MARKS = 16
 
 /** One stretch of the track, from `start` to `end` ms, with draggable cue flags. */
 export default function Waveform({
-  track, points, start, end, height, cues, colors, padOf, selected, position,
-  onSelect, onMove, onSeek, onWheel, quantize, span, grid = false, phrases = false, label,
+  track, points, start, end, height, cues, looks, memory, padOf, selected, position,
+  onSelect, onMove, onSettle, onSeek, onWheel, quantize, span, grid = false, phrases = false, label,
 }) {
   const box = useRef(null)
   const canvas = useRef(null)
@@ -126,13 +126,16 @@ export default function Waveform({
     onSelect(letter)
   }
   const release = () => {
+    const { letter, last } = drag.current ?? {}
     drag.current = null
+    if (last !== undefined) onSettle(letter, last)
   }
   const pull = (event) => {
     if (!drag.current) return
     if (!drag.current.moved && Math.abs(event.clientX - drag.current.from) < 4) return
     drag.current.moved = true
-    onMove(drag.current.letter, place(msAt(event) - drag.current.grip, event.shiftKey))
+    drag.current.last = place(msAt(event) - drag.current.grip, event.shiftKey)
+    onMove(drag.current.letter, drag.current.last)
   }
 
   return (
@@ -146,10 +149,16 @@ export default function Waveform({
           {x(phrase.end_ms) - x(phrase.start_ms) > 46 && phrase.label}
         </span>
       ))}
+      {memory.filter(({ ms }) => ms >= start && ms <= end).map(({ ms, name, color }, i) => (
+        <svg key={i} className="memory" viewBox="0 0 12 10" role="img" aria-label={`Memory cue ${name}, ${clock(ms)}`}
+          style={{ left: x(ms), bottom: phrases ? 19 : MARKS + 1, fill: memoryColor(color) }}>
+          <title>{name}</title><path d="M6 0l6 10H0z" />
+        </svg>
+      ))}
       {flags.map(({ letter, ms, left, row }) => (
         <button key={letter} type="button" className="flag" aria-pressed={selected === letter}
-          aria-label={`${CUES[letter].name}, pad ${padOf[letter]}, ${clock(ms)}`}
-          style={{ left, '--cue': colorOf(letter, colors), '--row': row }}
+          aria-label={`${looks[letter].name}, pad ${padOf[letter]}, ${clock(ms)}`}
+          style={{ left, '--cue': looks[letter].color, '--row': row }}
           onPointerDown={(event) => grab(event, letter)} onPointerMove={pull}
           onPointerUp={release} onPointerCancel={release}
           onClick={() => onSelect(letter)}>

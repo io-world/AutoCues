@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { getWaveform } from './api.js'
+import { getLook, getWaveform } from './api.js'
 import {
-  COLORS, CUES, PADS, barMs, barNumber, beatMs, clock, colorOf, cuedByUs, padLayout, sameCues, snap, suggestedCues,
+  COLORS, CUES, PADS, PROFILES, barMs, barNumber, beatMs, clock, cuedByUs, inOrder, looksOf, padLayout, plural, sameCues, snap, suggestedCues,
 } from './cues.js'
 import { useDeck } from './useDeck.js'
 import Waveform from './Waveform.jsx'
@@ -11,12 +11,17 @@ const ZOOM_STEP = 1.5
 
 export default function Editor({
   track, cues, colors, changed, status, settings, waste, zoom, onZoom, quantize, onQuantize, onCues, onColors, onUndo, onReset, onShortcuts, onSpread, onNext,
+  hot, memory, onHot, onMemory,
 }) {
   const deck = useDeck(track.id)
   const [points, setPoints] = useState(null)
   const [selected, setSelected] = useState(null)
   const [view, setView] = useState(0) // the middle of the close-up when nothing plays
-  const layout = padLayout(settings)
+  const [lastLook, setLook] = useState(null) // names, colors and memory cues, worked out by AutoCues
+  const look = lastLook?.hot === hot ? lastLook : null // the last one may still be for the other profile
+  const layout = padLayout(settings, hot)
+  const savedNames = Object.fromEntries(track.existing.map((c) => [c.letter, c.label]))
+  const looks = looksOf(hot, look?.names ?? savedNames, look?.colors ?? {}, colors)
   const padOf = Object.fromEntries(Object.entries(layout).filter(([, l]) => l).map(([pad, l]) => [l, pad]))
   const bar = barMs(track)
   const beat = beatMs(track)
@@ -27,11 +32,30 @@ export default function Editor({
     return () => { current = false }
   }, [track.id])
 
+  const song = JSON.stringify({ id: track.id, hot, memory, cues })
+  useEffect(() => {
+    let current = true
+    const timer = setTimeout(() => {
+      getLook(JSON.parse(song)).then((data) => current && setLook({ ...data, hot: JSON.parse(song).hot })).catch(() => {})
+    }, 60)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [song, settings])
+
   const widest = Math.max(CLOSEST, Math.ceil(track.duration_ms / bar))
   const bars = Math.min(zoom, widest)
   const setZoom = (next) => onZoom(Math.min(widest, Math.max(CLOSEST, next)))
 
-  const move = (letter, ms) => onCues({ ...cues, [letter]: ms })
+  const drag = (letter, ms) => onCues({ ...cues, [letter]: ms })
+  // Randy's pads run left to right, so a cue that passes another swaps pads with it
+  const move = (letter, ms) => {
+    if (hot !== 'randy') return drag(letter, ms)
+    const next = inOrder({ ...cues, [letter]: ms }, colors)
+    onCues(next.cues, next.colors)
+    setSelected(next.moved[letter])
+  }
   const quantized = (ms, unit) => (quantize ? snap(track, ms, unit) : Math.max(0, Math.min(ms, track.duration_ms)))
   const moveInView = (letter, ms) => {
     move(letter, ms)
@@ -90,11 +114,12 @@ export default function Editor({
     setZoom(next)
   }
 
-  const wave = { track, points, cues, colors, padOf, selected, quantize, position: deck.position, onSelect: setSelected }
-  const cue = selected && CUES[selected]
-  const suggestion = selected && track.suggested[selected]
-  const canReset = Object.keys(track.suggested).length > 0 
-    && (Object.keys(colors).length > 0 || !sameCues(cues, suggestedCues(track)))
+  const wave = { track, points, cues, looks, memory: look?.memory ?? [], onSettle: move, padOf, selected, quantize, position: deck.position, onSelect: setSelected }
+  const cue = selected && looks[selected]
+  const suggested = track.suggested[hot]
+  const suggestion = selected && hot === 'djcues' && suggested[selected]
+  const canReset = Object.keys(suggested).length > 0
+    && (Object.keys(colors).length > 0 || !sameCues(cues, suggestedCues(track, hot)))
 
   return (
     <main className="editor">
@@ -103,7 +128,7 @@ export default function Editor({
           <h1>{track.title}</h1>
           <div className="meta">
             <p>{[track.artist, `${track.bpm.toFixed(track.bpm % 1 ? 1 : 0)} BPM`, clock(track.duration_ms).split('.')[0]].filter(Boolean).join(', ')}</p>
-            <Notice track={track} status={status} />
+            <Notice track={track} status={status} suggested={suggested} />
           </div>
         </div>
         <div className="song-actions">
@@ -114,6 +139,12 @@ export default function Editor({
           <button type="button" className="main" disabled={!onNext} onClick={onNext}>Next song</button>
         </div>
       </header>
+
+      <div className="profiles">
+        <Choice label="Hot cues" value={hot} onChange={onHot} suggested={track.suggested} />
+        <Choice label="Memory cues" value={memory} onChange={onMemory} suggested={track.suggested} />
+        <p className="hint">{memoryNote(look, memory, settings)}</p>
+      </div>
 
       {waste.any && <Waste {...waste} onSpread={onSpread} />}
 
@@ -142,10 +173,10 @@ export default function Editor({
         <button type="button" className="quiet" onClick={onShortcuts}>Shortcuts</button>
       </div>
 
-      <Waveform {...wave} start={span[0]} end={span[1]} height={232} grid label="Close-up"
-        onMove={move} onSeek={deck.seek} onWheel={turnWheel} />
+      <Waveform {...wave} start={span[0]} end={span[1]} height={194} grid label="Close-up"
+        onMove={drag} onSeek={deck.seek} onWheel={turnWheel} />
       <Waveform {...wave} start={0} end={track.duration_ms} height={92} phrases span={span} label="Whole song"
-        onMove={moveInView}
+        onMove={(letter, ms) => { drag(letter, ms); setView(ms) }}
         onSelect={(letter) => { setSelected(letter); setView(cues[letter]) }}
         onSeek={(ms) => { deck.seek(ms); setView(ms) }} />
 
@@ -154,13 +185,13 @@ export default function Editor({
           const letter = layout[pad]
           if (!letter) return <div key={pad} className="pad off"><b>{pad}</b><span>Off</span></div>
           const placed = letter in cues
-          const unsure = placed && !cuedByUs(track) && track.suggested[letter]?.sure === false
-            && Math.abs(track.suggested[letter].ms - cues[letter]) < 2
+          const unsure = placed && track.saved.hot !== hot && suggested[letter]?.sure === false
+            && Math.abs(suggested[letter].ms - cues[letter]) < 2
           return (
-            <button key={pad} type="button" className={placed ? 'pad lit' : 'pad'} style={{ '--cue': colorOf(letter, colors) }}
+            <button key={pad} type="button" className={placed ? 'pad lit' : 'pad'} style={{ '--cue': looks[letter].color }}
               aria-pressed={selected === letter} onClick={() => hit(letter)}>
               <b>{pad}</b>
-              <span>{CUES[letter].name}</span>
+              <span>{placed || hot === 'djcues' ? looks[letter].name : ''}</span>
               <small>{placed ? `${clock(cues[letter])}, bar ${barNumber(track, cues[letter])}` : 'No cue'}</small>
               {unsure && <em>Best guess</em>}
             </button>
@@ -168,11 +199,11 @@ export default function Editor({
         })}
       </div>
 
-      <div className="cue-tools" style={cue && { '--cue': colorOf(selected, colors) }}>
+      <div className="cue-tools" style={cue && { '--cue': cue.color }}>
         {!cue && <p>Hit a pad to hear its cue. You can move it from here.</p>}
-        {cue && <strong>{padOf[selected]} {cue.name}</strong>}
+        {cue && <strong>{padOf[selected]} {(selected in cues || hot === 'djcues') && cue.name}</strong>}
         {cue && selected in cues && (
-          <ColorPicker key={selected} letter={selected} colors={colors} onColors={onColors} />
+          <ColorPicker key={selected} letter={selected} look={cue} colors={colors} onColors={onColors} />
         )}
         {cue && selected in cues && (
           <>
@@ -200,7 +231,7 @@ export default function Editor({
 }
 
 /** Colors one cue on this song. The other songs keep theirs. */
-function ColorPicker({ letter, colors, onColors }) {
+function ColorPicker({ letter, look, colors, onColors }) {
   const [open, setOpen] = useState(false)
   const box = useRef(null)
   useEffect(() => {
@@ -216,7 +247,7 @@ function ColorPicker({ letter, colors, onColors }) {
     }
   }, [open])
 
-  const usual = CUES[letter].colorId
+  const { usual } = look
   const current = colors[letter] ?? usual
   const choose = (id) => {
     const { [letter]: _, ...rest } = colors
@@ -226,10 +257,10 @@ function ColorPicker({ letter, colors, onColors }) {
   return (
     <div className="color" ref={box}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <i style={{ background: colorOf(letter, colors) }} /> Color
+        <i style={{ background: look.color }} /> Color
       </button>
       {open && (
-        <div className="palette" role="group" aria-label={`Color for ${CUES[letter].name.toLowerCase()}`}>
+        <div className="palette" role="group" aria-label={`Color for ${look.name}`}>
           {COLORS.map(({ id, name, color }) => (
             <button key={id} type="button" aria-label={name} title={name} aria-pressed={id === current}
               style={{ background: color }} onClick={() => choose(id)} />
@@ -257,27 +288,41 @@ function Waste({ shared, mixed, empty, onSpread }) {
   )
 }
 
-function Notice({ track, status }) {
+function Choice({ label, value, onChange, suggested }) {
+  return (
+    <div className="choice" role="group" aria-label={`${label} profile`}>
+      <span>{label}</span>
+      {Object.entries(PROFILES).map(([id, name]) => (
+        <button key={id} type="button" aria-pressed={value === id} disabled={value !== id && !Object.keys(suggested[id]).length}
+          onClick={() => onChange(id)}>{name}</button>
+      ))}
+    </div>
+  )
+}
+
+function memoryNote(look, memory, settings) {
+  if (!settings.memory_cues) return 'Memory cues are off in Settings.'
+  if (!look) return ''
+  const where = memory === 'randy' ? 'right on Randy’s spots' : `up to ${plural(settings.memory_cue_bars_before, 'bar')} before DJCues’ spots`
+  return look.memory.length ? `${plural(look.memory.length, 'memory cue')}, ${where}` : 'No memory cues on this song'
+}
+
+function Notice({ track, status, suggested }) {
   if (cuedByUs(track)) {
     return <p className="notice">{status === 'Saved' ? 'These are the cues in rekordbox now.' : 'This song has changes that aren’t in rekordbox yet.'}</p>
   }
-  if (!track.phrases.length) {
+  if (!Object.keys(suggested).length) {
     return (
       <p className="notice warn">
-        rekordbox hasn’t analyzed this song’s phrases, so there are no suggestions. Place cues yourself, or analyze it in rekordbox with Phrase turned on.
+        There are no suggestions for this song. Place cues yourself, or analyze it in rekordbox with Phrase turned on.
       </p>
     )
   }
-  const total = track.existing.length + track.existing_memory
-  if (!total) return <p className="notice">Not in rekordbox yet. {status === 'Ready' ? 'These cues go in when you save.' : 'This song is left out.'}</p>
+  if (!track.existing.length) return <p className="notice">Not in rekordbox yet. {status === 'Ready' ? 'These cues go in when you save.' : 'This song is left out.'}</p>
   const lead = status === 'Left out'
     ? 'Left out, so the cues you made in rekordbox stay. Move a cue here and saving replaces them:'
     : 'Saving replaces what’s in rekordbox now:'
   return (
-    <p className="notice warn">
-      {lead} {track.existing.map((c) => `pad ${c.pad} at ${clock(c.ms)}`).join(', ')}
-      {track.existing.length > 0 && track.existing_memory > 0 && ' and '}
-      {track.existing_memory > 0 && `${track.existing_memory} memory cue${track.existing_memory === 1 ? '' : 's'}`}.
-    </p>
+    <p className="notice warn">{lead} {track.existing.map((c) => `pad ${c.pad} at ${clock(c.ms)}`).join(', ')}.</p>
   )
 }

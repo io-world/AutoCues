@@ -1,4 +1,8 @@
-// Cues are keyed by the letter djcues uses. The pad a cue sits on is a setting.
+// Each song uses one profile for its hot cues and one for its memory cues.
+// Randy fills pads A to H from left to right, so a letter is simply a pad.
+// DJCues gives each letter a job, below, and the pad that job sits on is a setting.
+export const PROFILES = { randy: 'Randy', djcues: 'DJCues' }
+
 export const CUES = {
   A: { name: 'First beat', key: 'first beat', color: '#43c97c', colorId: 18 },
   B: { name: 'Loop in', key: 'loop in', color: '#43c97c', colorId: 18, loop: true },
@@ -34,15 +38,29 @@ export const COLORS = [
 ]
 const COLOR = Object.fromEntries(COLORS.map((c) => [c.id, c.color]))
 
-/** The color to show for a cue. `colors` holds only the ones that were changed. */
-export const colorOf = (letter, colors) => COLOR[colors[letter]] ?? CUES[letter].color
+const PLAIN = '#43c97c' // what rekordbox shows for a cue without a color
+const MEMORY_COLOR = ['#ff6ba6', '#ef5548', '#f0923a', '#efc93d', '#43c97c', '#35c3d6', '#4c9df0', '#b07bea']
+export const memoryColor = (id) => MEMORY_COLOR[id] ?? PLAIN
+
+/** What to call each cue and how to show it. `colors` holds only the colors that were changed. */
+export function looksOf(hot, names, usual, colors) {
+  return Object.fromEntries(PADS.map((letter) => {
+    const cue = CUES[letter]
+    const id = hot === 'randy' ? usual[letter] ?? 0 : cue.colorId
+    return [letter, {
+      name: hot === 'randy' ? names[letter] ?? 'Cue' : cue.name,
+      usual: id,
+      color: COLOR[colors[letter]] ?? (hot === 'randy' ? COLOR[id] ?? PLAIN : cue.color),
+    }]
+  }))
+}
 
 export const PADS = [...'ABCDEFGH']
 const LETTER = Object.fromEntries(Object.entries(CUES).map(([letter, cue]) => [cue.key, letter]))
 
 /** Pad letter -> cue letter, or null for a pad that is off. */
-export const padLayout = (settings) =>
-  Object.fromEntries(PADS.map((pad) => [pad, LETTER[settings.pads[pad]] ?? null]))
+export const padLayout = (settings, hot) =>
+  Object.fromEntries(PADS.map((pad) => [pad, hot === 'randy' ? pad : LETTER[settings.pads[pad]] ?? null]))
 
 export const barMs = (track) => 240000 / track.bpm
 export const beatMs = (track) => 60000 / track.bpm
@@ -64,39 +82,57 @@ export function clock(ms) {
   return `${Math.floor(tenths / 600)}:${seconds.toFixed(1).padStart(4, '0')}`
 }
 
-/** True when every hot cue in the library is one AutoCues placed. */
-export const cuedByUs = (track) =>
-  track.existing.length > 0 && track.existing.every((cue) => cue.letter)
+/** AutoCues placed every hot cue this song has in rekordbox. */
+export const cuedByUs = (track) => track.saved.hot !== null
 
-export const suggestedCues = (track) =>
-  Object.fromEntries(Object.entries(track.suggested).map(([letter, cue]) => [letter, cue.ms]))
+const hasProfile = (track) => Object.keys(track.suggested.randy).length > 0
+
+/** Randy is the default. Songs already saved keep what they were saved with. */
+export const startingHot = (track) => track.saved.hot ?? (hasProfile(track) ? 'randy' : 'djcues')
+export const startingMemory = (track) => track.saved.memory ?? startingHot(track)
+/** In the list of DJCues songs, every song is set to move over to Randy. */
+export const movesToRandy = (track, view) => view === 'djcues' && track.saved.hot === 'djcues' && hasProfile(track)
+
+export const suggestedCues = (track, hot) =>
+  Object.fromEntries(Object.entries(track.suggested[hot]).map(([letter, cue]) => [letter, cue.ms]))
 
 /** rekordbox already has these cues, on these pads. */
 export function isSaved(track, settings) {
-  const layout = padLayout(settings)
+  const layout = padLayout(settings, track.saved.hot)
   return cuedByUs(track) && track.existing.every((cue) => layout[cue.pad] === cue.letter)
 }
 
-/** Saving would remove cues that AutoCues didn't make. */
-export const losesCues = (track) =>
-  track.existing.length + track.existing_memory > 0 && !cuedByUs(track)
+/** Saving would remove hot cues that AutoCues didn't make. */
+export const losesCues = (track) => track.existing.length > 0 && !cuedByUs(track)
 
-/** Where editing starts: our own cues if the track has them, else the suggestions. */
-export const startingCues = (track) =>
-  cuedByUs(track)
+/** Where editing starts: what's saved if it's from this profile, else the suggestions. */
+export const startingCues = (track, hot) =>
+  track.saved.hot === hot
     ? Object.fromEntries(track.existing.map((cue) => [cue.letter, cue.ms]))
-    : suggestedCues(track)
+    : suggestedCues(track, hot)
 
 /** Colors in rekordbox that differ from the cue's usual one. */
-export const startingColors = (track) =>
-  cuedByUs(track)
+export const startingColors = (track, hot) =>
+  track.saved.hot === hot
     ? Object.fromEntries(track.existing
-        .filter((cue) => cue.color in COLOR && cue.color !== CUES[cue.letter].colorId)
+        .filter((cue) => cue.color in COLOR && cue.color !== (cue.usual ?? CUES[cue.letter].colorId))
         .map((cue) => [cue.letter, cue.color]))
     : {}
 
 export const sameColors = (a, b) =>
   Object.keys(CUES).every((letter) => a[letter] === b[letter])
+
+/** Gives the pads back their left to right order after a cue was moved past another. */
+export function inOrder(cues, colors) {
+  const pads = Object.keys(cues).sort()
+  const placed = Object.entries(cues).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+  const moved = Object.fromEntries(placed.map(([from], i) => [from, pads[i]]))
+  return {
+    moved,
+    cues: Object.fromEntries(placed.map(([from, ms]) => [moved[from], ms])),
+    colors: Object.fromEntries(Object.entries(colors).map(([from, id]) => [moved[from] ?? from, id])),
+  }
+}
 
 export function sameCues(a, b) {
   const letters = new Set([...Object.keys(a), ...Object.keys(b)])
@@ -104,17 +140,18 @@ export function sameCues(a, b) {
 }
 
 /**
- * What keeps a track's pads from all being useful: cues that share a spot,
+ * For the DJCues profile. What keeps a track's pads from all being useful: cues that share a spot,
  * cues that aren't in song order (A to H), and empty pads we have a suggestion for. Cues the person removed don't count.
  */
 export function wasted(track, cues, settings, removed = []) {
-  const letters = Object.values(padLayout(settings)).filter(Boolean).sort()
+  const suggested = track.suggested.djcues
+  const letters = Object.values(padLayout(settings, 'djcues')).filter(Boolean).sort()
   const placed = letters.filter((l) => l in cues)
   const near = 0.9 * barMs(track)
   const shared = placed.flatMap((a, i) =>
     placed.slice(i + 1).filter((b) => Math.abs(cues[a] - cues[b]) < near).map((b) => [a, b]))
   const mixed = placed.slice(1).map((b, i) => [placed[i], b]).filter(([a, b]) => cues[b] <= cues[a] - near)
-  const empty = letters.filter((l) => !(l in cues) && l in track.suggested && !removed.includes(l))
+  const empty = letters.filter((l) => !(l in cues) && l in suggested && !removed.includes(l))
   const count = shared.length + mixed.length + empty.length
   return { shared, mixed, empty, any: track.phrases.length > 0 && count > 0 }
 }

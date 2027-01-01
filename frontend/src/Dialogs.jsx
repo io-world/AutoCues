@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { saveSettings } from './api.js'
 import { CUES, PADS, plural } from './cues.js'
 
-function Dialog({ title, onClose, children }) {
+export function Dialog({ title, onClose, children }) {
   const ref = useRef(null)
   useEffect(() => { ref.current.showModal() }, [])
   return (
@@ -42,7 +42,7 @@ export function SettingsDialog({ settings, onSaved, onClose }) {
     <Dialog title="Settings" onClose={onClose}>
       <form onSubmit={save}>
         <fieldset className="pad-picker">
-          <legend>What each pad holds</legend>
+          <legend>What each pad holds with the DJCues profile</legend>
           {PADS.map((pad) => (
             <label key={pad}>
               <b>{pad}</b>
@@ -53,13 +53,13 @@ export function SettingsDialog({ settings, onSaved, onClose }) {
             </label>
           ))}
         </fieldset>
-        <label className="row">Loop length in bars <input min={1} {...number('loop_bars')} /></label>
+        <label className="row">DJCues loop length in bars <input min={1} {...number('loop_bars')} /></label>
         <label className="row">
-          Add memory cues
+          Save memory cues, with either profile
           <input type="checkbox" checked={draft.memory_cues} onChange={(event) => setDraft({ ...draft, memory_cues: event.target.checked })} />
         </label>
         {draft.memory_cues && (
-          <label className="row">Memory cues come this many bars early <input min={0} {...number('memory_cue_bars_before')} /></label>
+          <label className="row">DJCues memory cues come this many bars early <input min={0} {...number('memory_cue_bars_before')} /></label>
         )}
         <p>These are kept in config.json. Loops and memory cues change on songs you save from now on, not on songs already saved.</p>
         {error && <p className="error" role="alert">{error}</p>}
@@ -76,12 +76,12 @@ export function SettingsDialog({ settings, onSaved, onClose }) {
 export function ReplaceDialog({ tracks, onSave, onClose }) {
   return (
     <Dialog title={`Replace cues on ${plural(tracks.length, 'song')}?`} onClose={onClose}>
-      <p>{tracks.length === 1 ? 'This song has cues' : 'These songs have cues'} that AutoCues didn’t make. Saving removes them and adds yours.</p>
+      <p>{tracks.length === 1 ? 'This song has hot cues' : 'These songs have hot cues'} that AutoCues didn’t make. Saving replaces them with what’s on screen. Memory cues you added in rekordbox stay.</p>
       <ul className="write-list">
         {tracks.map((track) => (
           <li key={track.id}>
             <span>{track.title}</span>
-            <span>{plural(track.existing.length + track.existing_memory, 'cue')} removed</span>
+            <span>{plural(track.existing.length, 'hot cue')} removed</span>
           </li>
         ))}
       </ul>

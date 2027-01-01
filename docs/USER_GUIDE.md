@@ -1,6 +1,65 @@
 # User guide
 
-## The eight cues
+## Two profiles
+
+Each song uses one profile for its hot cues and one for its memory cues. Pick them
+above the waveform. You can mix them.
+
+| | Randy (the default) | DJCues |
+|---|---|---|
+| **Hot cues** | Placed the way you place yours, from A to H, left to right. A pad stays empty when there's no good spot. | Each pad has a fixed job. See "The DJCues cues". |
+| **Names** | Intro, Build 1, Drop 1, Break 1. `Drop 1 +16` is 16 bars after Drop 1. | First beat, Loop in, Buildup and so on |
+| **Colors** | Red for drops, sky blue for breaks, pink for later in a drop, green for the rest | One for each job |
+| **Loops** | None | B and H |
+| **Memory cues** | Right on Randy's spots | 16 bars before the main cues |
+
+- Small triangles on the waveforms show where the memory cues will go.
+- If both profiles are the same, the memory cues follow the cues on screen. If not,
+  they come from the other profile's own suggestions.
+- Switching a song's hot cues keeps the changes you made, in case you switch back.
+- Songs you've saved open with the profiles they were saved with.
+- With Randy, moving a cue past another swaps their pads, so A to H stay in order.
+  Names and colors follow.
+
+## Updating the Randy profile
+
+It learns from songs you cued yourself, in the playlists you choose. Songs with any
+memory cues, or with cues AutoCues placed, don't count.
+
+1. Click **Randy profile** at the top, then **Check for updates**. Reading your cues
+   takes a minute or two.
+2. See what would change: new songs, changed songs, and your habits side by side.
+   Nothing is saved yet.
+3. Click **Save as version 2**, or **Don't update**.
+
+Every version is kept, and **Use this version** switches to any of them. That changes
+the suggestions on songs you haven't saved or edited.
+
+## Who cued what
+
+`Cue record.csv` in the AutoCues folder lists every cued song in your library and who
+placed its hot cues and memory cues:
+
+| It says | Meaning |
+|---|---|
+| **You** | You placed them in rekordbox or on a player |
+| **AutoCues (Randy)** | AutoCues placed them with your profile |
+| **AutoCues (DJCues)** | AutoCues placed them with DJCues |
+
+It also has the playlists each song is in and the date its last cue was added. Open it
+in Excel or any spreadsheet. AutoCues rewrites it each time you open a playlist or
+save, so don't keep notes in it. If it's open in Excel, close it first or it won't update.
+
+## Move DJCues songs to your profile
+
+At the top of the playlist menu, choose **All songs cued by DJCues**. It gathers them
+from every playlist and shows them with the Randy profile for hot cues and memory cues.
+
+- Click **Save to rekordbox** to replace the DJCues cues on all of them.
+- To keep a song as it is, click **Ready** so it says **Left out**.
+- Songs you cued yourself are never in this list.
+
+## The DJCues cues
 
 | Pad | Cue | What it marks |
 |---|---|---|
@@ -29,6 +88,24 @@ early, as a warning.
 
 New songs start as **Ready**, so their suggested cues are saved even if you
 don't open them. Songs with cues you made in rekordbox start as **Left out**.
+
+### Show only some songs
+
+The buttons above the list show one type at a time, with a count: **All**, **Ready**,
+**Left out**, **Edited**, **Reviewed** and **Saved**. **No cues** appears when there are any.
+
+- **Edited:** songs with changes you haven't saved.
+- **Reviewed:** songs you opened and then moved on from, whether or not you changed
+  them. Their titles are dimmed in the list. AutoCues remembers them between sessions.
+  **Clear** starts over for the open playlist.
+
+- **Next song** and **N** stay within the type you picked.
+- The filter only changes what you see. **Save to rekordbox** still saves every Ready song.
+
+### Make the list wider
+
+Drag the line between the song list and the song. Double-click it to go back to the
+usual width. AutoCues remembers it.
 
 ## Hearing and moving cues
 
@@ -66,7 +143,8 @@ it, and goes into rekordbox when you save.
 
 The choices are rekordbox's own 16 hot cue colors. They look a little lighter in
 AutoCues, so the text on the pads stays readable. Memory cues keep their usual
-colors.
+colors. With Randy, a cue's usual color comes from what it marks, so it can change
+when you move the cue. A color you picked stays.
 
 ## Zooming
 
@@ -79,7 +157,7 @@ colors.
 
 ## Spread out cues
 
-This gives every cue its own spot, in order from A to H, and fills empty pads.
+For songs on the DJCues profile. It gives every cue its own spot, in order from A to H, and fills empty pads.
 The button appears when cues overlap, are out of order or are missing. Use it on
 one song, or on all of them from the top of the list.
 
@@ -88,9 +166,12 @@ order. **Undo changes** puts a song back.
 
 ## Saving
 
-**Save to rekordbox** backs up your library, then replaces all the hot cues and
-memory cues on every **Ready** song. If a song has cues AutoCues didn't make, it
+**Save to rekordbox** backs up your library, then replaces the hot cues and
+AutoCues' own memory cues on every **Ready** song. If a song has cues AutoCues didn't make, it
 lists them and asks first.
+
+Memory cues you added in rekordbox stay. A song holds 10, so if you have more than two
+of your own, AutoCues leaves out its last ones.
 
 To check the result, click **Quit AutoCues** and open rekordbox. Then export to
 your USB as usual.
@@ -103,10 +184,10 @@ edit the file while AutoCues is closed.
 | Setting | Values | Starts as |
 |---|---|---|
 | `playlist` | The exact playlist name, including capitals | `--AutoQue` |
-| `pads` | A cue for each pad from A to H, or `off` | The table at the top |
-| `loop_bars` | 1 to 64 | 4 |
-| `memory_cues` | `true` or `false` | `true` |
-| `memory_cue_bars_before` | 0 to 64 | 16 |
+| `pads` | DJCues only. A cue for each pad from A to H, or `off` | The DJCues table |
+| `loop_bars` | DJCues only. 1 to 64 | 4 |
+| `memory_cues` | `true` or `false`, for both profiles | `true` |
+| `memory_cue_bars_before` | DJCues only. 0 to 64 | 16 |
 
 The cue names for `pads` are `first beat`, `loop in`, `buildup`, `drop`,
 `breakdown`, `second drop`, `outro` and `loop out`.
